@@ -11358,6 +11358,9 @@ def runtime_settings_view():
         "model_daily_token_limit": wb_settings.model_daily_token_limit(ACCOUNTS_DIR),
         "pricing_refresh_minutes": wb_settings.pricing_refresh_minutes(ACCOUNTS_DIR),
         "credits_refresh_hours": wb_settings.credits_refresh_hours(ACCOUNTS_DIR),
+        "credential_refresh_enabled": wb_settings.credential_refresh_enabled(ACCOUNTS_DIR),
+        "credential_refresh_lead_hours": wb_settings.credential_refresh_lead_hours(ACCOUNTS_DIR),
+        "credential_refresh_interval_minutes": wb_settings.credential_refresh_interval_minutes(ACCOUNTS_DIR),
         "section_max_height": wb_settings.section_max_height(ACCOUNTS_DIR),
         "schedule": dict(wb_settings.schedule_hours(ACCOUNTS_DIR),
                          daily_chat=wb_settings.daily_chat_times(ACCOUNTS_DIR),
@@ -22970,6 +22973,33 @@ class Handler(BaseHTTPRequestHandler):
                 wb_settings.set_credits_refresh_hours(ACCOUNTS_DIR, hours)
             if CREDITS_REFRESHER:
                 CREDITS_REFRESHER.wake()
+        if "credential_refresh_enabled" in payload:
+            reply["credential_refresh_enabled"] = \
+                wb_settings.set_credential_refresh_enabled(
+                    ACCOUNTS_DIR, bool(payload.get("credential_refresh_enabled")))
+            if CREDENTIAL_REFRESHER:
+                CREDENTIAL_REFRESHER.wake()
+        for _key, _setter in (
+                ("credential_refresh_lead_hours",
+                 wb_settings.set_credential_refresh_lead_hours),
+                ("credential_refresh_interval_minutes",
+                 wb_settings.set_credential_refresh_interval_minutes)):
+            if _key in payload:
+                raw = payload.get(_key)
+                if isinstance(raw, bool) or raw is None:
+                    return self._error(400, "%s must be a number" % _key,
+                                       "invalid_request_error")
+                try:
+                    number = float(raw)
+                except (TypeError, ValueError):
+                    return self._error(400, "%s must be a number" % _key,
+                                       "invalid_request_error")
+                if number <= 0:
+                    return self._error(400, "%s must be positive" % _key,
+                                       "invalid_request_error")
+                reply[_key] = _setter(ACCOUNTS_DIR, number)
+                if CREDENTIAL_REFRESHER:
+                    CREDENTIAL_REFRESHER.wake()
         if "section_max_height" in payload:
             # Panel window height cap in pixels; 0 turns the cap off. bool is an
             # int subclass and must be rejected explicitly - true would
