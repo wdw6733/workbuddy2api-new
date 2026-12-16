@@ -6608,6 +6608,17 @@ html[data-ui="next"] #nextContent .console-shell > main {padding:24px;max-width:
                          style="width:90px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 10px;color:var(--fg);font:inherit">
                   <button class="sec" onclick="saveCreditsRefreshHours(this)">保存</button>
                 </div>
+                <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
+                  <label style="font-size:12px;color:var(--dim)"><input id="setCredentialRefreshEnabled" type="checkbox" checked> 凭证到期前自动刷新</label>
+                  <span style="font-size:12px;color:var(--dim)">提前（小时）</span>
+                  <input id="setCredentialRefreshLeadHours" type="number" min="0.1" step="0.5" value="6"
+                         style="width:80px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 10px;color:var(--fg);font:inherit">
+                  <span style="font-size:12px;color:var(--dim)">扫描间隔（分钟）</span>
+                  <input id="setCredentialRefreshIntervalMinutes" type="number" min="1" step="1" value="10"
+                         style="width:80px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 10px;color:var(--fg);font:inherit">
+                  <button class="sec" onclick="saveCredentialRefresh(this)">保存</button>
+                </div>
+                <div style="font-size:12px;color:var(--dim);margin-top:4px">后台提前刷新 OAuth 账号凭证，避免闲置账号过期后要重新登录；静态 API Key 账号不受影响。</div>
               </td>
               <td data-label="全局默认"><input id="limitGlobalExpiringWindow" class="limit-input" type="number" min="0" step="1" value="7"></td>
               <td class="limit-realm-col" style="display:none" data-label="国际版"><input id="limitIntlExpiringWindow" class="limit-input" type="number" min="0" step="1" placeholder="继承全局"></td>
@@ -14944,6 +14955,18 @@ async function loadSettings(showToast){
       if(creditsHoursInput && data.credits_refresh_hours !== undefined){
         creditsHoursInput.value = String(Number(data.credits_refresh_hours || 0));
       }
+      const credEnabled = document.getElementById('setCredentialRefreshEnabled');
+      if(credEnabled && data.credential_refresh_enabled !== undefined){
+        credEnabled.checked = data.credential_refresh_enabled !== false;
+      }
+      const credLead = document.getElementById('setCredentialRefreshLeadHours');
+      if(credLead && data.credential_refresh_lead_hours !== undefined){
+        credLead.value = String(Number(data.credential_refresh_lead_hours || 6));
+      }
+      const credInterval = document.getElementById('setCredentialRefreshIntervalMinutes');
+      if(credInterval && data.credential_refresh_interval_minutes !== undefined){
+        credInterval.value = String(Number(data.credential_refresh_interval_minutes || 10));
+      }
 
       const pricingOn = data.pricing_enabled !== false;
       const pricingEnabledInput = document.getElementById('setPricingEnabled');
@@ -15579,6 +15602,30 @@ async function saveCreditsRefreshHours(btn){
   try {
     await postJSON('/settings/save', {credits_refresh_hours: value});
     toast('已保存积分数据刷新间隔', 'ok');
+    loadSettings();
+  } catch(e) {
+    toast('保存失败: ' + e.message, 'bad');
+  } finally {
+    if(btn) btn.disabled = false;
+  }
+}
+
+/* 凭证到期前自动刷新：开关 + 提前量（小时）+ 扫描间隔（分钟）。 */
+async function saveCredentialRefresh(btn){
+  const enabled = document.getElementById('setCredentialRefreshEnabled');
+  const lead = Number((document.getElementById('setCredentialRefreshLeadHours') || {}).value);
+  const interval = Number((document.getElementById('setCredentialRefreshIntervalMinutes') || {}).value);
+  if(!Number.isFinite(lead) || lead <= 0 || !Number.isFinite(interval) || interval <= 0){
+    toast('提前量和扫描间隔请填正数', 'warn'); return;
+  }
+  if(btn) btn.disabled = true;
+  try {
+    await postJSON('/settings/save', {
+      credential_refresh_enabled: !!(enabled && enabled.checked),
+      credential_refresh_lead_hours: lead,
+      credential_refresh_interval_minutes: interval,
+    });
+    toast('已保存凭证自动刷新设置', 'ok');
     loadSettings();
   } catch(e) {
     toast('保存失败: ' + e.message, 'bad');
