@@ -41,6 +41,13 @@ MAX_PRICING_REFRESH_MINUTES = 24 * 30 * 60
 DEFAULT_CREDITS_REFRESH_HOURS = 12.0
 MAX_CREDITS_REFRESH_HOURS = 24 * 30
 CREDITS_REFRESH_HOURS_KEY = "credits_refresh_hours"
+CREDENTIAL_REFRESH_ENABLED_KEY = "credential_refresh_enabled"
+CREDENTIAL_REFRESH_LEAD_HOURS_KEY = "credential_refresh_lead_hours"
+DEFAULT_CREDENTIAL_REFRESH_LEAD_HOURS = 6.0
+MAX_CREDENTIAL_REFRESH_LEAD_HOURS = 24 * 7
+CREDENTIAL_REFRESH_INTERVAL_MINUTES_KEY = "credential_refresh_interval_minutes"
+DEFAULT_CREDENTIAL_REFRESH_INTERVAL_MINUTES = 10.0
+MAX_CREDENTIAL_REFRESH_INTERVAL_MINUTES = 24 * 60
 # Panel window height cap, in pixels: a dashboard window (section) taller than
 # this scrolls internally with its title row pinned, instead of stretching the
 # whole page. 0 turns the cap off. The default sits just above the log
@@ -1111,6 +1118,67 @@ def set_credits_refresh_hours(accounts_dir, value):
         data[CREDITS_REFRESH_HOURS_KEY] = hours
         save(accounts_dir, data)
     return hours
+
+
+def credential_refresh_enabled(accounts_dir):
+    """Whether OAuth credentials are renewed ahead of expiry (default on)."""
+    with _lock:
+        raw = load(accounts_dir).get(CREDENTIAL_REFRESH_ENABLED_KEY)
+    return raw is not False
+
+
+def set_credential_refresh_enabled(accounts_dir, value):
+    with _lock:
+        data = load(accounts_dir)
+        data[CREDENTIAL_REFRESH_ENABLED_KEY] = bool(value)
+        save(accounts_dir, data)
+    return bool(value)
+
+
+def _credential_refresh_number(accounts_dir, key, default, maximum):
+    with _lock:
+        raw = load(accounts_dir).get(key)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return default
+    if value <= 0:
+        return default
+    return min(value, maximum)
+
+
+def credential_refresh_lead_hours(accounts_dir):
+    """Refresh when expiry is within this many hours (default 6)."""
+    return _credential_refresh_number(
+        accounts_dir, CREDENTIAL_REFRESH_LEAD_HOURS_KEY,
+        DEFAULT_CREDENTIAL_REFRESH_LEAD_HOURS,
+        MAX_CREDENTIAL_REFRESH_LEAD_HOURS)
+
+
+def set_credential_refresh_lead_hours(accounts_dir, value):
+    hours = max(0.1, min(MAX_CREDENTIAL_REFRESH_LEAD_HOURS, float(value)))
+    with _lock:
+        data = load(accounts_dir)
+        data[CREDENTIAL_REFRESH_LEAD_HOURS_KEY] = hours
+        save(accounts_dir, data)
+    return hours
+
+
+def credential_refresh_interval_minutes(accounts_dir):
+    """Minutes between credential-refresh scans (default 10)."""
+    return _credential_refresh_number(
+        accounts_dir, CREDENTIAL_REFRESH_INTERVAL_MINUTES_KEY,
+        DEFAULT_CREDENTIAL_REFRESH_INTERVAL_MINUTES,
+        MAX_CREDENTIAL_REFRESH_INTERVAL_MINUTES)
+
+
+def set_credential_refresh_interval_minutes(accounts_dir, value):
+    minutes = max(1.0, min(MAX_CREDENTIAL_REFRESH_INTERVAL_MINUTES, float(value)))
+    with _lock:
+        data = load(accounts_dir)
+        data[CREDENTIAL_REFRESH_INTERVAL_MINUTES_KEY] = minutes
+        save(accounts_dir, data)
+    return minutes
 
 
 def keep_backups(accounts_dir):
