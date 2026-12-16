@@ -4245,9 +4245,21 @@ class CredentialRefresher(threading.Thread):
     def wake(self):
         self._wake.set()
 
+    def _settings(self):
+        try:
+            import wb_settings
+            return (wb_settings.credential_refresh_enabled(self.pool.dir),
+                    wb_settings.credential_refresh_lead_hours(self.pool.dir) * 3600.0,
+                    wb_settings.credential_refresh_interval_minutes(self.pool.dir) * 60.0)
+        except Exception:
+            return True, self.lead_seconds, self.interval_seconds
+
     def due_accounts(self, now=None):
         """Enabled OAuth accounts expiring within the lead window."""
         now = time.time() if now is None else now
+        enabled, lead, _interval = self._settings()
+        if not enabled:
+            return []
         with self.pool._lock:
             accounts = list(self.pool.accounts)
         due = []
@@ -4259,7 +4271,7 @@ class CredentialRefresher(threading.Thread):
             if self._parked.get(account.uid, 0) > now:
                 continue
             exp = account.expires_at or jwt_exp(account.access_token)
-            if exp and exp - now <= self.lead_seconds:
+            if exp and exp - now <= lead:
                 due.append(account)
         return due
 
@@ -4299,13 +4311,15 @@ class CredentialRefresher(threading.Thread):
             except Exception as exc:
                 self.last_error = str(exc)
                 self.log("凭证刷新循环异常: %s" % exc)
-            self._wake.wait(timeout=self.interval_seconds)
+            self._wake.wait(timeout=self._settings()[2])
             self._wake.clear()
 
     def status(self):
+        enabled, lead, interval = self._settings()
         return {
-            "interval_seconds": self.interval_seconds,
-            "lead_seconds": self.lead_seconds,
+            "enabled": enabled,
+            "interval_seconds": interval,
+            "lead_seconds": lead,
             "last_run": self.last_run,
             "last_refreshed": [uid[:8] for uid in self.last_refreshed],
             "last_error": self.last_error,
