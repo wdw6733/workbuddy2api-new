@@ -6777,6 +6777,7 @@ def pinned_account():
 SCHEDULER = None
 PRICING = None
 CREDITS_REFRESHER = None
+CREDENTIAL_REFRESHER = None
 
 # ------------------------------------------------- 全量刷积分的并发与节奏护栏
 # 「一键刷新积分」与账号页的自动补快照都会打这条全扫路径：不带 uid/realm 时它对
@@ -27104,6 +27105,12 @@ def _bootstrap_runtime(args):
     global CREDITS_REFRESHER
     CREDITS_REFRESHER = wb_accounts.CreditsRefresher(POOL)
     CREDITS_REFRESHER.start()
+    # Renew OAuth credentials ahead of expiry in the background; without
+    # this an idle account's refresh token ages out and only a manual
+    # re-login brings it back.
+    global CREDENTIAL_REFRESHER
+    CREDENTIAL_REFRESHER = wb_accounts.CredentialRefresher(POOL)
+    CREDENTIAL_REFRESHER.start()
     global UPDATES
     # Release discovery only: the checker asks GitHub what the newest stable
     # release is and reports it. It never downloads, replaces or restarts
