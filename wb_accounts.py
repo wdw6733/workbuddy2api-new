@@ -4201,6 +4201,118 @@ class CreditsRefresher(threading.Thread):
             "logs": self.logs[-10:],
         }
 
+
+class CredentialRefresher(threading.Thread):
+    """Proactively refresh OAuth credentials before they expire.
+
+    Account.ready() only refreshes inside the last 120 seconds and only when
+    the account is actually picked for a request. An idle account therefore
+    sails past expiry untouched; once the refresh token itself ages out the
+    only way back is a manual re-login. This thread closes that gap: every
+    tick it refreshes each enabled OAuth account whose access token expires
+    within ``lead_seconds`` (already-expired ones included, as long as a
+    refresh token is present), so the rotating refresh token keeps being
+    renewed while it is still valid. Static API-key accounts never expire
+    and are skipped. A failed refresh is parked for an hour so a dead
+    credential is not hammered every tick; the account keeps its
+    ``token_expired`` flag and the dashboard still shows it needs re-login.
+    """
+
+    def __init__(self, pool, interval_seconds=600, lead_seconds=6 * 3600):
+        super().__init__(daemon=True, name="credential-refresher")
+        self.pool = pool
+        self.interval_seconds = max(60.0, float(interval_seconds))
+        self.lead_seconds = max(300.0, float(lead_seconds))
+        self.last_run = None
+        self.last_refreshed = []
+        self.last_error = None
+        self.logs = []
+        self._stop_event = threading.Event()
+        self._wake = threading.Event()
+        self._parked = {}          # uid -> epoch until which we skip it
+        self._failed_cooldown = 3600.0
+
+    def log(self, msg):
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        self.logs.append("[%s] %s" % (stamp, msg))
+        if len(self.logs) > 40:
+            self.logs = self.logs[-40:]
+
+    def stop(self):
+        self._stop_event.set()
+        self._wake.set()
+
+    def wake(self):
+        self._wake.set()
+
+    def due_accounts(self, now=None):
+        """Enabled OAuth accounts expiring within the lead window."""
+        now = time.time() if now is None else now
+        with self.pool._lock:
+            accounts = list(self.pool.accounts)
+        due = []
+        for account in accounts:
+            if not account.enabled or getattr(account, "is_api_key", False):
+                continue
+            if not getattr(account, "refresh_token", ""):
+                continue
+            if self._parked.get(account.uid, 0) > now:
+                continue
+            exp = account.expires_at or jwt_exp(account.access_token)
+            if exp and exp - now <= self.lead_seconds:
+                due.append(account)
+        return due
+
+    def refresh_due(self, now=None):
+        """Refresh every due account once; returns the uids refreshed."""
+        now = time.time() if now is None else now
+        refreshed = []
+        for account in self.due_accounts(now=now):
+            try:
+                ok = account.refresh()
+            except Exception as exc:
+                ok = False
+                self.last_error = str(exc)
+            if ok:
+                refreshed.append(account.uid)
+                self.log("已自动刷新 %s 的凭证（新到期 %s）"
+                         % (account.uid[:8],
+                            time.strftime("%Y-%m-%d %H:%M",
+                                          time.localtime(account.expires_at))
+                            if account.expires_at else "未知"))
+            else:
+                self._parked[account.uid] = now + self._failed_cooldown
+                self.last_error = getattr(account, "last_error", "") or "refresh failed"
+                self.log("自动刷新 %s 凭证失败，暂缓一小时: %s"
+                         % (account.uid[:8], self.last_error))
+        self.last_run = now
+        self.last_refreshed = refreshed
+        return refreshed
+
+    def run(self):
+        # First pass shortly after startup so accounts that expired while
+        # the gateway was down get renewed before traffic arrives.
+        self._wake.wait(timeout=30)
+        while not self._stop_event.is_set():
+            try:
+                self.refresh_due()
+            except Exception as exc:
+                self.last_error = str(exc)
+                self.log("凭证刷新循环异常: %s" % exc)
+            self._wake.wait(timeout=self.interval_seconds)
+            self._wake.clear()
+
+    def status(self):
+        return {
+            "interval_seconds": self.interval_seconds,
+            "lead_seconds": self.lead_seconds,
+            "last_run": self.last_run,
+            "last_refreshed": [uid[:8] for uid in self.last_refreshed],
+            "last_error": self.last_error,
+            "logs": self.logs[-10:],
+        }
+
+
 # 和账号凭证放在同一个目录、但本身不是账号的文件。跳过它们，免得每次启动
 # 都被当成「损坏的账号」解析并打一条 error 日志（settings.json 是面板设置，
 # active_realm.json 是区域开关）。
