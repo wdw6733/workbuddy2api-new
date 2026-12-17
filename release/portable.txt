@@ -52,6 +52,7 @@ pricing/pricing.json
 wb_accounts.py
 wb_activity.py
 wb_agents.py
+wb_alerts.py
 wb_atrest.py
 wb_browser.py
 wb_catalog.py
@@ -62,6 +63,7 @@ wb_fingerprint.py
 wb_identity.py
 wb_ipintel.py
 wb_logstore.py
+wb_mcp.py
 wb_media.py
 wb_media_client.py
 wb_media_tasks.py
