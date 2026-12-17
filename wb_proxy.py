@@ -68,6 +68,8 @@ import urllib.error
 import urllib.request
 import uuid
 import wb_accounts
+import wb_alerts
+import wb_mcp
 import wb_activity
 import wb_atrest
 import wb_catalog
@@ -1591,6 +1593,7 @@ def record_usage(model, usage, stream=None, elapsed_ms=None, ttft_ms=None, gen_m
                 account=None, outcome="completed", key=None, effort=None,
                 requested_model=None, realm=None, proxy_slot=None, proxy_exit=None,
                 kind="chat", media=None):
+    wb_alerts.TRACKER.record(elapsed_ms, 200)
     """Record one finished request as exactly one JSONL row.
 
     A request without a usage block still gets a row (flagged usage_missing):
@@ -1756,6 +1759,7 @@ def record_error(model, status, message, elapsed_ms=None, account=None,
                  usage=None, stream=None, ttft_ms=None, gen_ms=None, fp=None,
                  outcome="failed", key=None, realm=None, proxy_slot=None,
                  proxy_exit=None):
+    wb_alerts.TRACKER.record(elapsed_ms, status)
     """Record one failed request as exactly one JSONL row.
 
     Passing the account uid records which account the request was bound to, so
@@ -25760,6 +25764,19 @@ class Handler(BaseHTTPRequestHandler):
             # 根本不发 body，排空会一直等一个永远不会到的载荷。
             self._handle_expect_continue()
             self._discard_body()
+        if path == "/mcp":
+            # MCP 端点：工具调用转发到本网关 /v1 媒体接口，鉴权同 API Key。
+            if not self._authorized():
+                return
+            payload = self._read_payload()
+            if payload is None:
+                return
+            port = self.server.server_address[1]
+            out = wb_mcp.handle(payload, "http://127.0.0.1:%d" % port,
+                                self.headers.get("Authorization") or "")
+            if out is None:
+                return self._json(202, {})
+            return self._json(200, out)
         if path == "/console/toggle":
             # Panel-only management write: 收起/唤出本进程自己的控制台窗口，
             # 与设置、定价那几个写入同一个门。按钮带 `{}` body，
@@ -27141,6 +27158,8 @@ def _bootstrap_runtime(args):
     global CREDENTIAL_REFRESHER
     CREDENTIAL_REFRESHER = wb_accounts.CredentialRefresher(POOL)
     CREDENTIAL_REFRESHER.start()
+    wb_alerts.set_logger(lambda msg: add_log_entry(msg, tag="alert"))
+    wb_alerts.CreditExpiryReminder(POOL).start()
     global UPDATES
     # Release discovery only: the checker asks GitHub what the newest stable
     # release is and reports it. It never downloads, replaces or restarts
