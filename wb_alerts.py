@@ -17,6 +17,7 @@ import urllib.request
 from collections import deque
 
 WEBHOOK_ENV = "WB_ALERT_WEBHOOK"
+PUSHPLUS_TOKEN_ENV = "WB_ALERT_PUSHPLUS_TOKEN"
 _log = lambda msg: None
 
 
@@ -27,12 +28,19 @@ def set_logger(fn):
 
 def send_alert(text):
     _log("[告警] %s" % text)
+    token = str(os.environ.get(PUSHPLUS_TOKEN_ENV) or "").strip()
     url = str(os.environ.get(WEBHOOK_ENV) or "").strip()
-    if not url:
+    if token:
+        url = "https://www.pushplus.plus/send"
+        payload = {"token": token, "title": "WorkBuddy 网关告警",
+                   "content": text}
+    elif url:
+        payload = {"text": text}
+    else:
         return False
     try:
         req = urllib.request.Request(
-            url, data=json.dumps({"text": text}).encode("utf-8"),
+            url, data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(req, timeout=10) as resp:
             return 200 <= resp.status < 300
