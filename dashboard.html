@@ -305,9 +305,12 @@ table.activity-table td[data-label="结果"]{white-space:nowrap}
 table.account-cards td[data-label="账号"] .cool-list{display:flex;flex-direction:column;align-items:stretch;gap:2px;max-width:100%;overflow:hidden}
 table.account-cards td[data-label="账号"] .cool-pill{display:block;width:100%;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (min-width:641px){
-  table.account-cards{table-layout:fixed;min-width:1262px}
-  table.account-cards th:nth-child(2),table.account-cards td:nth-child(2){width:180px}
-  table.account-cards td.acct-actions{white-space:normal;min-width:232px;width:232px;position:sticky;right:0;z-index:2;background:var(--panel);box-shadow:-8px 0 12px -12px rgba(31,30,27,.55)}
+  /* 账号表随容器/浏览器缩放自适应：不再写死 1262px 最小宽（缩放放大时
+     CSS 视口变窄，写死宽度会顶出横向滚动条、看起来不跟随百分比）。
+     列宽改百分比，窄了靠省略号与换行吸收。 */
+  table.account-cards{table-layout:fixed;width:100%;min-width:0}
+  table.account-cards th:nth-child(2),table.account-cards td:nth-child(2){width:14%}
+  table.account-cards td.acct-actions{white-space:normal;min-width:0;width:18%;position:sticky;right:0;z-index:2;background:var(--panel);box-shadow:-8px 0 12px -12px rgba(31,30,27,.55)}
   table.account-cards th:last-child{position:sticky;right:0;z-index:3;background:var(--panel2);box-shadow:-8px 0 12px -12px rgba(31,30,27,.55)}
   table.account-cards tbody tr:hover td.acct-actions{background:var(--panel2)}
   /* 操作区沿用原来的两行布局，不在窄列中再次折成三四行。 */
