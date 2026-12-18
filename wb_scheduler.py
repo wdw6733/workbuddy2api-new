@@ -580,7 +580,9 @@ class Scheduler:
                         try:
                             import calendar as _cal
                             _now = time.localtime()
-                            if _now.tm_mday >= _cal.monthrange(_now.tm_year, _now.tm_mon)[1] - 1:
+                            if (_now.tm_mday >= _cal.monthrange(_now.tm_year, _now.tm_mon)[1] - 1
+                                    and getattr(self, "_monthend_alert_day", "") != today):
+                                self._monthend_alert_day = today
                                 import wb_alerts
                                 wb_alerts.send_alert(
                                     "提醒：Buddy 加油站签到本期与 Hy4 flash 限免"
