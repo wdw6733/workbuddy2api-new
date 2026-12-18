@@ -494,6 +494,20 @@ class Scheduler:
                             self.log(f"✓ 账号 [{uid8}] 自动签到成功: {res.get('msg')}")
                         else:
                             self.log(f"! 账号 [{uid8}] 自动签到未成功: {res.get('error') or res.get('msg')}")
+                            # 签到失败推告警（PushPlus 等），同账号每天最多一条，
+                            # 避免 09:00/21:00 两轮重复刷屏。
+                            try:
+                                import wb_alerts
+                                today = time.strftime("%Y-%m-%d")
+                                if getattr(acc, "_checkin_alert_day", "") != today:
+                                    acc._checkin_alert_day = today
+                                    wb_alerts.send_alert(
+                                        "WorkBuddy 签到失败：账号 %s（%s）%s，"
+                                        "可能需要重新登录" % (
+                                            getattr(acc, "nickname", "") or uid8,
+                                            uid8, res.get("error") or res.get("msg")))
+                            except Exception:
+                                pass
                         time.sleep(1.0)
 
                     if acc.can_report_activity():
