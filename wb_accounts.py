@@ -2913,6 +2913,14 @@ class Account(object):
         if self.is_enterprise():
             return {"ok": False, "error": "enterprise accounts do not support checkin"}
         res = self._checkin_upstream()
+        # 凭证名义未到期却被上游 401（会话被踢/令牌轮换失效）时，临期刷新
+        # 线程不会触发（它只看 expiresAt，距到期还有几周）。这里当场用
+        # refresh token 换新令牌再重试一次签到，救不回来才标过期等重登。
+        if not res.get("ok") and "401" in str(res.get("error") or ""):
+            if self.refresh():
+                res = self._checkin_upstream()
+            else:
+                self.token_expired = True
         wb_activity.record_attempt(self, wb_activity.TASK_CHECKIN, trigger, res)
         return res
 
@@ -4271,7 +4279,9 @@ class CredentialRefresher(threading.Thread):
             if self._parked.get(account.uid, 0) > now:
                 continue
             exp = account.expires_at or jwt_exp(account.access_token)
-            if exp and exp - now <= lead:
+            if getattr(account, "token_expired", False):
+                due.append(account)
+            elif exp and exp - now <= lead:
                 due.append(account)
         return due
 
