@@ -544,6 +544,23 @@ class Scheduler:
                             time.sleep(1.0)
                     time.sleep(1.0)
 
+                    # 成长任务+小程序任务每日自动跑一轮（此前只有面板手动
+                    # 按钮触发，任务池上新/轮换时没人点就白白错过；成长分
+                    # 7 天过期，领到要趁早）。同账号每天最多一轮。
+                    today = time.strftime("%Y-%m-%d")
+                    if getattr(acc, "_growth_run_day", "") != today:
+                        acc._growth_run_day = today
+                        for runner, label in ((wb_tasks.run_growth_tasks, "成长任务"),
+                                              (wb_tasks.run_miniprogram_tasks, "小程序任务")):
+                            try:
+                                gr = runner(acc, gap=1.0, claim=True)
+                                earned = gr.get("earned_credit") or 0
+                                if earned:
+                                    self.log(f"🌱 账号 [{uid8}] {label}自动完成 +{earned}积分")
+                            except Exception as exc:
+                                self.log(f"! 账号 [{uid8}] {label}自动执行失败: {exc}")
+                            time.sleep(1.0)
+
                     # 连登管家闭环（补签保连登 -> 礼包/补偿 -> 连登兑换 -> 自动抽奖）
                     bonus = wb_tasks.run_streak_bonus(acc)
                     if bonus.get("logs"):
