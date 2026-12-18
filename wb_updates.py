@@ -32,7 +32,7 @@ import wb_settings
 
 # 默认仍指向官方仓库。自建 fork 的 systemd 服务可通过 WB_UPDATE_REPO 指定
 # 自己的 Release 源；该值只允许 owner/repo 形状，避免把更新请求导向任意主机。
-DEFAULT_REPOSITORY = "ardeyouxipianyi/workbuddy2api-hub"
+DEFAULT_REPOSITORY = "wdw6733/workbuddy2api-new"  # 上游仓库已消失(404)，默认指向本 fork
 REPOSITORY_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
 
 
