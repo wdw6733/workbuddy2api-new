@@ -550,6 +550,43 @@ class Scheduler:
                     today = time.strftime("%Y-%m-%d")
                     if getattr(acc, "_growth_run_day", "") != today:
                         acc._growth_run_day = today
+                        # 任务池上新监测：新 task_code 出现推告警（首跑只
+                        # 建基线不报）。自动跑已覆盖领取，这是双保险+留痕。
+                        try:
+                            import json as _json, os as _os
+                            seen_path = _os.path.join(self.pool.dir, "growth-task-seen.json")
+                            try:
+                                seen = set(_json.load(open(seen_path)))
+                            except Exception:
+                                seen = None
+                            codes = {t.get("task_code") for t in
+                                     wb_tasks.fetch_growth_tasks(acc) or []}
+                            codes |= {t.get("task_code") for t in
+                                      wb_tasks.fetch_growth_tasks(acc, mp=True) or []}
+                            codes.discard(None)
+                            if seen is not None and codes - seen:
+                                import wb_alerts
+                                wb_alerts.send_alert(
+                                    "WorkBuddy 成长任务池上新：%s（账号 %s 处发现，"
+                                    "网关今日自动跑会尝试领取）"
+                                    % (", ".join(sorted(codes - seen)), uid8))
+                            if codes:
+                                with open(seen_path, "w") as fh:
+                                    _json.dump(sorted((seen or set()) | codes), fh)
+                        except Exception:
+                            pass
+                        # 活动到期提醒：加油站签到本期与 Hy4 flash 限免
+                        # 均至 2026-12-31，月底前两天提醒确认下期规则。
+                        try:
+                            import calendar as _cal
+                            _now = time.localtime()
+                            if _now.tm_mday >= _cal.monthrange(_now.tm_year, _now.tm_mon)[1] - 1:
+                                import wb_alerts
+                                wb_alerts.send_alert(
+                                    "提醒：Buddy 加油站签到本期与 Hy4 flash 限免"
+                                    "窗口临近月末结束，请确认下期规则/倍率是否延续")
+                        except Exception:
+                            pass
                         for runner, label in ((wb_tasks.run_growth_tasks, "成长任务"),
                                               (wb_tasks.run_miniprogram_tasks, "小程序任务")):
                             try:
