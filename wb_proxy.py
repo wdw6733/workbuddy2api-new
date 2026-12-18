@@ -21723,9 +21723,16 @@ class Handler(BaseHTTPRequestHandler):
         if not acc:
             acc = cn_accounts[0]
         tasks, summary = growth_snapshot(acc)
+        # 小程序任务链单独一条池，面板此前完全看不见；一并返回展示。
+        try:
+            from wb_tasks import fetch_growth_tasks as _fgt
+            mp_tasks = _fgt(acc, mp=True) or []
+        except Exception:
+            mp_tasks = []
         acct_list = [{"uid": a.uid, "nickname": a.nickname or a.uid[:8]} for a in cn_accounts]
         return self._json_panel(200, {
             "tasks": tasks,
+            "mp_tasks": mp_tasks,
             "summary": summary,
             "account": acc.public(),
             "accounts": acct_list,
