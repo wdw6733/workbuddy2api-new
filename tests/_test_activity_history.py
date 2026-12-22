@@ -423,14 +423,15 @@ class CallSiteAuditTests(unittest.TestCase):
                         offenders.append("%s:%d" % (name, number))
         self.assertEqual(offenders, [], "这些调用点没有说明触发来源")
 
-    def test_account_add_and_import_carry_their_own_trigger(self):
-        # OAuth 添加账号在 poll_login 里落地，桌面端导入在 import_desktop_credential
-        # 里落地；两条路径都顺手签一次到，来源要各自说清楚。
-        self.assertIn('checkin(trigger="account_add")',
-                      inspect.getsource(wb_accounts.AccountPool.poll_login))
-        self.assertIn('checkin(trigger="account_import")',
-                      inspect.getsource(
-                          wb_accounts.AccountPool.import_desktop_credential))
+    def test_account_add_and_import_do_not_checkin_instantly(self):
+        # 阶梯养号：OAuth 添加/桌面导入落地后不立即签到（新凭证+新IP立刻
+        # 打任务会 401 撤销会话，2026-12-21），等养号阶段解锁后由调度器签。
+        self.assertNotIn(".checkin(",
+                         inspect.getsource(wb_accounts.AccountPool.poll_login))
+        self.assertNotIn(
+            ".checkin(",
+            inspect.getsource(
+                wb_accounts.AccountPool.import_desktop_credential))
 
     def test_the_three_attempt_methods_are_the_recording_points(self):
         for name, task in (("checkin", "TASK_CHECKIN"),
