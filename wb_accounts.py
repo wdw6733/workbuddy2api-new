@@ -957,6 +957,12 @@ class Account(object):
         self.tasks_enabled = (bool(raw_tasks_enabled)
                               if raw_tasks_enabled is not None
                               else bool(self.enabled))
+        # Ladder ("养号") mode for freshly imported/added accounts: tasks
+        # unlock in stages by account age instead of all at once (a burst
+        # of check-in+growth+miniprogram on a new IP got sessions revoked
+        # with 401, 2026-12-21). Manual task toggle = operator takeover,
+        # ladder off. See task_stage().
+        self.task_ladder = bool(data.get("taskLadder"))
         # 手动调度权重（面板按账号设置，1 = 不干预）。随凭证档持久化：这是
         # 用户的明确分派意图，不该在重启后悄悄回到默认。非法值一律回落 1，
         # 坏数据不至于让账号加载失败。
@@ -1182,6 +1188,7 @@ class Account(object):
             "proxy": self.proxy_legacy,
             "enabled": self.enabled,
             "tasksEnabled": bool(self.tasks_enabled),
+            "taskLadder": bool(self.task_ladder),
             "weight": self.weight,
             "note": self.note,
             "group": self.group,
@@ -1265,6 +1272,8 @@ class Account(object):
             "enterpriseId": self.enterprise_id,
             "enabled": bool(self.enabled),
             "tasksEnabled": bool(self.tasks_enabled),
+            "taskLadder": bool(self.task_ladder),
+            "taskStage": self.task_stage(),
             "weight": int(self.weight),
             "note": self.note,
             "group": self.group,
@@ -2201,6 +2210,25 @@ class Account(object):
         """
         return bool(self.tasks_enabled)
 
+    def task_stage(self, now=None):
+        """Ladder stage by account age: 0 settle, 1 check-in, 2 +growth,
+        3 everything. Non-ladder accounts are always stage 3."""
+        if not getattr(self, "task_ladder", False):
+            return 3
+        age_days = ((now or time.time()) - float(self.added_at or 0)) / 86400.0
+        if age_days < 2:
+            return 0
+        if age_days < 3:
+            return 1
+        if age_days < 5:
+            return 2
+        return 3
+
+    def task_allowed(self, kind, now=None):
+        need = {"checkin": 1, "activity": 1, "growth": 2,
+                "miniprogram": 3, "travel": 3, "night": 3, "streak": 3}
+        return self.task_stage(now) >= need.get(kind, 3)
+
     def can_checkin(self):
         if self.realm != "cn":
             return False
@@ -2917,7 +2945,15 @@ class Account(object):
         # 线程不会触发（它只看 expiresAt，距到期还有几周）。这里当场用
         # refresh token 换新令牌再重试一次签到，救不回来才标过期等重登。
         if not res.get("ok") and "401" in str(res.get("error") or ""):
-            if self.refresh():
+            if getattr(self, "task_ladder", False) and self.task_stage() < 3:
+                # Ladder account hit 401: fuse tasks off, do NOT refresh-
+                # retry (that can finish revoking the session). Operator
+                # re-enables manually after checking the account.
+                self.tasks_enabled = False
+                self.task_ladder = False
+                if self.path and os.path.exists(os.path.dirname(self.path)):
+                    self.save(os.path.dirname(self.path))
+            elif self.refresh():
                 res = self._checkin_upstream()
             else:
                 self.token_expired = True
@@ -4618,6 +4654,10 @@ class AccountPool(object):
         if account is None:
             return None
         account.tasks_enabled = bool(tasks_enabled)
+        if not tasks_enabled:
+            # Manual off = operator takeover; manual on keeps ladder
+            # stage gating so enabling early cannot burst all tasks.
+            account.task_ladder = False
         account.save(self.dir)
         return account.public()
 
@@ -5467,15 +5507,15 @@ class AccountPool(object):
             "expiresAt": normalize_epoch(data.get("expiresAt")) or jwt_exp(token),
             "source": "oauth",
             "enabled": True,
+            "tasksEnabled": False,
+            "taskLadder": True,
             # Only the slot id is stored; copying its URL into the legacy
             # "proxy" field would keep the account on it after the slot is
             # removed/disabled.
             "proxySlot": slot_id,
         })
         self.add(account)
-        if realm == "cn":
-            try: account.checkin(trigger="account_add")
-            except Exception: pass
+        # No instant check-in: ladder mode unlocks it after settling.
         with self._lock: self.logins.pop(state, None)
         return {"status": "ok", "account": account.public()}
 
@@ -5520,11 +5560,11 @@ class AccountPool(object):
             "expiresAt": normalize_epoch(auth.get("expiresAt")) or jwt_exp(token),
             "source": source,
             "enabled": True,
+            "tasksEnabled": False,
+            "taskLadder": True,
         })
         self.add(account)
-        if detected_realm == "cn":
-            try: account.checkin(trigger="account_import")
-            except Exception: pass
+        # No instant check-in: ladder mode unlocks it after settling.
         return account
 
 def desktop_atrest_key(force=False, log=None):
@@ -5886,6 +5926,7 @@ def normalise_import_row(row, realm=None):
         # tasks off stayed healthy). Operator re-enables tasks manually
         # after the account has settled for a couple of days.
         "tasksEnabled": False,
+        "taskLadder": True,
         # Volatile state is intentionally reset - see VOLATILE_FIELDS.
         "lastError": "",
         "cooldownUntil": 0.0,
