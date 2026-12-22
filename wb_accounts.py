@@ -5865,7 +5865,6 @@ def normalise_import_row(row, realm=None):
     if not uid:
         raise ValueError("cannot determine uid (no uid field and no sub claim)")
 
-    tasks_enabled = pick("tasksEnabled")
     return {
         "uid": uid,
         "nickname": str(pick("nickname") or ""),
@@ -5880,10 +5879,13 @@ def normalise_import_row(row, realm=None):
         "source": str(pick("source") or (SOURCE_API_KEY if api_key else "import")),
         "group": str(pick("group") or "").strip()[:64],
         "enabled": True,
-        # Imported accounts start with tasks on (they are new to this pool);
-        # an export that carries the flag keeps the operator's choice.
-        "tasksEnabled": (bool(tasks_enabled)
-                         if tasks_enabled is not None else True),
+        # Imported accounts always start with tasks OFF, whatever the file
+        # says. A fresh credential on a new IP immediately hit by check-in /
+        # growth / miniprogram tasks got its session revoked upstream
+        # (401 Session has been revoked, 2026-12-21; the same import with
+        # tasks off stayed healthy). Operator re-enables tasks manually
+        # after the account has settled for a couple of days.
+        "tasksEnabled": False,
         # Volatile state is intentionally reset - see VOLATILE_FIELDS.
         "lastError": "",
         "cooldownUntil": 0.0,
