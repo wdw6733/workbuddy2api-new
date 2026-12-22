@@ -465,6 +465,17 @@ class Scheduler:
             # disabled account can still run check-in / growth / travel /
             # daily activity (issue #521). Keepalive below stays on for every
             # account - it only keeps the credential fresh.
+            # Ladder accounts: tasks auto-enable once settled (>=48h);
+            # stage gating below unlocks task kinds gradually.
+            if (getattr(acc, "task_ladder", False)
+                    and not acc.tasks_enabled
+                    and acc.task_stage() >= 1):
+                acc.tasks_enabled = True
+                try:
+                    acc.save(self.pool.dir)
+                except Exception:
+                    pass
+                self.log(f"养号阶梯 [{uid8}] 已满48小时，任务开启（阶段{acc.task_stage()}/3）")
             task_active = acc.task_active()
             rewards_ran = False
             # 1. 检查 Token 剩余寿命（低于提前量就刷新保活）
@@ -485,7 +496,7 @@ class Scheduler:
 
             # 2. 如果是国内版账号，检查每日签到与猫猫旅行
             if acc.realm == "cn" and task_active:
-                if run_checkin:
+                if run_checkin and acc.task_allowed("checkin"):
                     if acc.can_checkin():
                         self.log(f"检测到国内版账号 [{uid8}] 今日尚未签到，执行自动签到...")
                         res = acc.checkin(trigger="scheduler")
@@ -520,9 +531,11 @@ class Scheduler:
                             self.log(f"! 账号 [{uid8}] 对话活跃上报失败: {res.get('error') or res.get('msg')}")
                         time.sleep(1.0)
 
-                if run_travel:
-                    # 检查猫猫旅行与 Buddy 盲盒
-                    tr = do_cat_travel(acc)
+                if run_travel and (acc.task_allowed("travel")
+                                   or acc.task_allowed("growth")):
+                    # 检查猫猫旅行与 Buddy 盲盒（养号阶段<3跳过旅行）
+                    tr = (do_cat_travel(acc) if acc.task_allowed("travel")
+                          else {"action": "skip"})
                     if tr.get("action") == "claim":
                         travel_count += 1
                         self.log(f"🐱 账号 [{uid8}] 猫猫日常处理: {tr.get('msg')}")
@@ -537,6 +550,8 @@ class Scheduler:
                     elif tr.get("action") == "depart":
                         travel_count += 1
                         self.log(f"🐱 账号 [{uid8}] 猫猫日常处理: {tr.get('msg')}")
+                    elif tr.get("action") == "skip":
+                        pass
                     else:
                         bo = wb_tasks.do_buddy_open(acc)
                         if bo.get("action") == "open":
@@ -559,10 +574,13 @@ class Scheduler:
                                 seen = set(_json.load(open(seen_path)))
                             except Exception:
                                 seen = None
-                            codes = {t.get("task_code") for t in
-                                     wb_tasks.fetch_growth_tasks(acc) or []}
-                            codes |= {t.get("task_code") for t in
-                                      wb_tasks.fetch_growth_tasks(acc, mp=True) or []}
+                            codes = set()
+                            if acc.task_allowed("growth"):
+                                codes = {t.get("task_code") for t in
+                                         wb_tasks.fetch_growth_tasks(acc) or []}
+                            if acc.task_allowed("miniprogram"):
+                                codes |= {t.get("task_code") for t in
+                                          wb_tasks.fetch_growth_tasks(acc, mp=True) or []}
                             codes.discard(None)
                             if seen is not None and codes - seen:
                                 import wb_alerts
@@ -589,8 +607,12 @@ class Scheduler:
                                     "窗口临近月末结束，请确认下期规则/倍率是否延续")
                         except Exception:
                             pass
-                        for runner, label in ((wb_tasks.run_growth_tasks, "成长任务"),
-                                              (wb_tasks.run_miniprogram_tasks, "小程序任务")):
+                        _runners = []
+                        if acc.task_allowed("growth"):
+                            _runners.append((wb_tasks.run_growth_tasks, "成长任务"))
+                        if acc.task_allowed("miniprogram"):
+                            _runners.append((wb_tasks.run_miniprogram_tasks, "小程序任务"))
+                        for runner, label in _runners:
                             try:
                                 gr = runner(acc, gap=1.0, claim=True)
                                 earned = gr.get("earned_credit") or 0
@@ -601,13 +623,14 @@ class Scheduler:
                             time.sleep(1.0)
 
                     # 连登管家闭环（补签保连登 -> 礼包/补偿 -> 连登兑换 -> 自动抽奖）
-                    bonus = wb_tasks.run_streak_bonus(acc)
+                    bonus = (wb_tasks.run_streak_bonus(acc)
+                             if acc.task_allowed("streak") else {})
                     if bonus.get("logs"):
                         for l in bonus["logs"]:
                             self.log(f"★ 账号 [{uid8}] {l}")
                         time.sleep(1.0)
 
-                if run_cat:
+                if run_cat and acc.task_allowed("night"):
                     # 01:00 夜猫子专属任务: black_cat 只在 23:00-08:00 上报计数,
                     # 之前这个整点只是空转通用巡检, 从未真正上报过夜猫事件。
                     night = wb_tasks.run_night_growth(acc)
