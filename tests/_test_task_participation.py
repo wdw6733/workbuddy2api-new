@@ -68,10 +68,13 @@ class AccountFlagTests(unittest.TestCase):
                "realm": "cn", "tasksEnabled": False}
         kwargs = wb_accounts.normalise_import_row(row)
         self.assertFalse(kwargs["tasksEnabled"])
+        row_on = dict(row, tasksEnabled=True)
+        self.assertFalse(
+            wb_accounts.normalise_import_row(row_on)["tasksEnabled"])
         default = wb_accounts.normalise_import_row(
             {"uid": "uid-default", "accessToken": jwt("uid-default"),
              "realm": "cn"})
-        self.assertTrue(default["tasksEnabled"])
+        self.assertFalse(default["tasksEnabled"])
 
 
 class PoolToggleTests(unittest.TestCase):
