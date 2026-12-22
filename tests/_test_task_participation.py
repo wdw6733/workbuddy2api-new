@@ -77,6 +77,38 @@ class AccountFlagTests(unittest.TestCase):
         self.assertFalse(default["tasksEnabled"])
 
 
+class LadderTests(unittest.TestCase):
+    def test_stage_by_age(self):
+        now = time.time()
+        for days, stage in ((0, 0), (1.9, 0), (2, 1), (2.9, 1),
+                            (3, 2), (4.9, 2), (5, 3), (30, 3)):
+            acc = account(taskLadder=True, tasksEnabled=False,
+                          addedAt=now - days * 86400)
+            self.assertEqual(acc.task_stage(now), stage, days)
+
+    def test_non_ladder_always_full(self):
+        acc = account(addedAt=time.time())
+        self.assertEqual(acc.task_stage(), 3)
+        self.assertTrue(acc.task_allowed("miniprogram"))
+
+    def test_kind_gating(self):
+        now = time.time()
+        acc = account(taskLadder=True, addedAt=now - 2.5 * 86400)
+        self.assertTrue(acc.task_allowed("checkin", now))
+        self.assertFalse(acc.task_allowed("growth", now))
+        self.assertFalse(acc.task_allowed("travel", now))
+        acc2 = account(taskLadder=True, addedAt=now - 4 * 86400)
+        self.assertTrue(acc2.task_allowed("growth", now))
+        self.assertFalse(acc2.task_allowed("miniprogram", now))
+
+    def test_import_row_starts_ladder(self):
+        row = {"uid": "uid-ladder", "accessToken": jwt("uid-ladder"),
+               "realm": "cn", "tasksEnabled": True}
+        kwargs = wb_accounts.normalise_import_row(row)
+        self.assertFalse(kwargs["tasksEnabled"])
+        self.assertTrue(kwargs["taskLadder"])
+
+
 class PoolToggleTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
