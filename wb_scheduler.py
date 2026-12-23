@@ -12,6 +12,7 @@ import os
 import threading
 import time
 import random
+import hashlib
 import wb_tasks
 import wb_quota_scan
 import wb_settings
@@ -26,6 +27,19 @@ DAILY_CHAT_BATCH_SLACK = 60
 #: 都有 20~30 秒超时），留上限是为了「上游一直滴数据 / DNS 卡住」这种病态情况：
 #: 到了上限就不再开新的工作线程，宁可这一轮跳过账号，也不让线程无限堆。
 DAILY_CHAT_ABANDONED_MAX = 8
+#: 签到/任务窗口长度（分钟）：每个签到整点起 2 小时窗口内，每账号按
+#: uid+日期+窗口整点确定性随机一个时刻执行，避免全号同一分钟扎堆。
+TASK_WINDOW_MINUTES = 120
+
+
+def task_random_offset(uid, date_str, hour):
+    """账号在某日某窗口内的随机分钟偏移（0..TASK_WINDOW_MINUTES-1）。
+
+    确定性哈希而非 random：进程重启后同一账号同一窗口仍是同一时刻，
+    不会因为重启重抽而提前/重复；日期参与哈希，每天时刻都不同。
+    """
+    digest = hashlib.sha256(f"{uid}|{date_str}|{hour}".encode()).digest()
+    return int.from_bytes(digest[:4], "big") % TASK_WINDOW_MINUTES
 
 
 def _proxy_module():
@@ -106,6 +120,8 @@ class Scheduler:
         # 今日已触发的网页活跃时段，防 30 秒轮询重复触发；重启后清空，
         # 账号级 can_daily_chat() 仍会挡住当天已完成的账号。
         self._daily_chat_done = {}
+        # 今日已触发的随机任务时刻：(date, hour, uid)，防 30 秒轮询重复。
+        self._task_slot_done = set()
         # 正在跑的网页活跃：uid8 -> {uid, started, budget}。面板要能看见「现在
         # 卡在哪个账号、还剩多少预算」，否则一次卡死只能是黑盒。
         self._daily_chat_live = {}
@@ -177,7 +193,10 @@ class Scheduler:
         # 启动后先休眠 10 秒等待主服务就绪，然后执行初次检查
         time.sleep(10)
         try:
-            self._execute_cycle("启动初次初始化巡检")
+            # 启动时若正处任务窗口内，时刻已过但今天还没跑的账号补跑；
+            # 时刻未到的等轮询到点，不提前。
+            self._execute_cycle("启动初次初始化巡检",
+                                due_uids=self._due_task_uids(catchup=True))
         except Exception as exc:
             self.log(f"初次巡检异常: {exc}")
         # 进程停过一段时间的话，重置时刻可能已经过去：启动就补一次窗口探针，
@@ -209,11 +228,19 @@ class Scheduler:
                     except Exception as exc:
                         self.log(f"网页活跃排程执行异常: {exc}")
                     time.sleep(35)
-                # 到达设定的整点前 1 分钟内触发
-                if cur_min == 0 and cur_hour in self.all_hours:
+                # 随机任务时刻：窗口内每账号到自己的随机分钟才跑签到/任务。
+                due_uids = self._due_task_uids()
+                if due_uids:
+                    try:
+                        self._execute_cycle("随机任务时刻命中", due_uids=due_uids)
+                    except Exception as exc:
+                        self.log(f"随机任务排程执行异常: {exc}")
+                # 整点触发只管保活/夜猫；签到/旅行整点不再全号扎堆跑，
+                # 由上面的随机时刻逐号触发。
+                if cur_min == 0 and cur_hour in set(self.keepalive_hours + self.cat_hours):
                     reason = f"整点排程命中 ({cur_hour}:00)"
                     try:
-                        self._execute_cycle(reason)
+                        self._execute_cycle(reason, due_uids=set())
                     except Exception as exc:
                         self.log(f"排程执行异常: {exc}")
                     time.sleep(65) # 避开当前这一分钟重复触发
@@ -377,6 +404,35 @@ class Scheduler:
             t_struct = time.struct_time((now_tom.tm_year, now_tom.tm_mon, now_tom.tm_mday, first_h, 0, 0, 0, 0, -1))
         self.next_run_time = time.strftime("%Y-%m-%d %H:%M:%S", t_struct)
 
+    def _due_task_uids(self, catchup=False, now=None):
+        """当前窗口内随机时刻已到（catchup 时含已过时刻）的国内账号 uid 集。
+
+        窗口 = checkin/travel 整点起 TASK_WINDOW_MINUTES 分钟。返回的 uid
+        同时记入 _task_slot_done，同一窗口同一账号只触发一次；账号级
+        can_checkin/成长日守卫再挡重启后的重复。
+        """
+        now = now or time.localtime()
+        date_str = time.strftime("%Y-%m-%d", now)
+        due = set()
+        if not self.pool:
+            return due
+        for hour in sorted(set(self.checkin_hours + self.travel_hours)):
+            elapsed = (now.tm_hour - hour) * 60 + now.tm_min
+            if not (0 <= elapsed < TASK_WINDOW_MINUTES):
+                continue
+            for acc in list(getattr(self.pool, "accounts", []) or []):
+                if getattr(acc, "realm", "") != "cn" or not acc.uid:
+                    continue
+                offset = task_random_offset(acc.uid, date_str, hour)
+                hit = offset <= elapsed if catchup else offset == elapsed
+                key = (date_str, hour, acc.uid)
+                if hit and key not in self._task_slot_done:
+                    self._task_slot_done.add(key)
+                    due.add(acc.uid)
+        # 只留今天的记录，防集合无限增长。
+        self._task_slot_done = {k for k in self._task_slot_done if k[0] == date_str}
+        return due
+
     def trigger_now(self):
         """手动立即触发一次调度检查。"""
         if self._run_lock.locked():
@@ -386,17 +442,17 @@ class Scheduler:
         return {"ok": True, "msg": "已触发后台调度执行"}
 
     def _execute_cycle(self, trigger_reason="周期巡检", force=False,
-                       daily_chat_only=False):
+                       daily_chat_only=False, due_uids=None):
         if not self._run_lock.acquire(blocking=False):
             self.log(f"跳过本次巡检 ({trigger_reason})：上一轮仍在执行")
             return
         try:
-            self._run_cycle(trigger_reason, force, daily_chat_only)
+            self._run_cycle(trigger_reason, force, daily_chat_only, due_uids)
         finally:
             self._run_lock.release()
 
     def _run_cycle(self, trigger_reason="周期巡检", force=False,
-                   daily_chat_only=False):
+                   daily_chat_only=False, due_uids=None):
         self.last_run_time = time.strftime("%Y-%m-%d %H:%M:%S")
         self.log(f"开始执行任务 ({trigger_reason})...")
 
@@ -407,10 +463,14 @@ class Scheduler:
         daily_chat_count = 0
         daily_chat_targets = []
         cycle_hour = time.localtime().tm_hour
+        # due_uids 非 None = 随机时刻触发：只跑到点账号的签到/任务；
+        # force（手动立即触发）仍全号跑。整点保活/夜猫传空集，不带任务。
         run_checkin = (not daily_chat_only
-                       and (force or cycle_hour in self.checkin_hours))
+                       and (force or bool(due_uids)
+                            or (due_uids is None and cycle_hour in self.checkin_hours)))
         run_travel = (not daily_chat_only
-                      and (force or cycle_hour in self.travel_hours))
+                      and (force or bool(due_uids)
+                           or (due_uids is None and cycle_hour in self.travel_hours)))
         run_keepalive = (not daily_chat_only
                          and (force or cycle_hour in self.keepalive_hours))
         run_cat = (not daily_chat_only
@@ -495,7 +555,9 @@ class Scheduler:
                         self.log(f"! 账号 [{uid8}] Token 保活刷新失败: {acc.last_error}")
 
             # 2. 如果是国内版账号，检查每日签到与猫猫旅行
-            if acc.realm == "cn" and task_active:
+            # 随机时刻触发时只跑到点账号；未到点的等自己的时刻。
+            if (acc.realm == "cn" and task_active
+                    and (force or due_uids is None or acc.uid in due_uids)):
                 if run_checkin and acc.task_allowed("checkin"):
                     if acc.can_checkin():
                         self.log(f"检测到国内版账号 [{uid8}] 今日尚未签到，执行自动签到...")
