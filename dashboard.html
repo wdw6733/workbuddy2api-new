@@ -9519,6 +9519,18 @@ async function triggerCatTravel(btn){
   }
 }
 
+async function checkinOne(uid, btn){
+  btn.disabled = true; const ot = btn.textContent; btn.textContent = "签到中...";
+  try {
+    const r = await postJSON("/accounts/checkin", {uid: uid});
+    const res = (r.results || [])[0];
+    if(!res) toast("签到无结果", "warn");
+    else toast((res.nickname || uid.slice(0,6)) + ": " + (res.ok ? "签到成功" : (res.error || res.msg || "签到失败")), res.ok ? "ok" : "warn");
+    await loadAccounts();
+  }catch(e){ toast("签到失败: " + e.message, "bad"); }
+  finally { btn.disabled = false; btn.textContent = ot; }
+}
+
 async function triggerBuddyCheckin(btn){
   btn.disabled = true; const ot = btn.textContent; btn.textContent = "签到中...";
   try {
@@ -11131,6 +11143,7 @@ function accountRow(a){
     +   '<div class="acct-actions-row">'
     +     '<button class="sec mini" onclick="toggleAccount(&quot;' + uidAttr + '&quot;,' + (!a.enabled) + ', this)">' + (a.enabled ? '停用' : '启用') + '</button>'
     +     '<button class="sec mini" onclick="testAccount(&quot;' + uidAttr + '&quot;, this)">测试</button>'
+    +     (a.realm === 'cn' && !a.apiKey ? '<button class="sec mini" onclick="checkinOne(&quot;' + uidAttr + '&quot;, this)" title="只给这一个账号签到，不开任务、不连带成长/小程序">签到</button>' : '')
     +     (isTokenBad
           ? '<button class="bad mini" onclick="openLoginModal(&quot;' + realmAttr + '&quot;)" title="凭证已失效，点击重新扫码授权并自动更新该账号">重新登录</button>'
           : '<button class="sec mini" onclick="refreshOne(&quot;' + uidAttr + '&quot;, this)">刷新凭证</button>')
